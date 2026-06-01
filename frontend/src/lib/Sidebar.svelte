@@ -107,12 +107,19 @@
       children: [],
     },
     {
+      id: 'models',
+      label: 'Model Manager',
+      icon: `<svg width="15" height="15" viewBox="0 0 15 15" fill="none" xmlns="http://www.w3.org/2000/svg"><ellipse cx="7.5" cy="3.5" rx="4.5" ry="1.5" stroke="currentColor" stroke-width="1.2"/><path d="M3 3.5v3c0 .83 2.015 1.5 4.5 1.5S12 7.33 12 6.5v-3" stroke="currentColor" stroke-width="1.2"/><path d="M3 6.5v3C3 10.33 5.015 11 7.5 11S12 10.33 12 9.5v-3" stroke="currentColor" stroke-width="1.2"/></svg>`,
+      children: [],
+    },
+    {
       id: 'chat',
       label: 'Chat',
       icon: `<svg width="15" height="15" viewBox="0 0 15 15" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 3.5A1.5 1.5 0 013.5 2h8A1.5 1.5 0 0113 3.5v6A1.5 1.5 0 0111.5 11H8l-2.5 2.5V11H3.5A1.5 1.5 0 012 9.5v-6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.5 5.5h6M4.5 7.5h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
       children: [],
     },
   ];
+
 </script>
 
 <aside class="sidebar" aria-label="Navigation">

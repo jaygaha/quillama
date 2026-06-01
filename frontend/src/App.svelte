@@ -6,7 +6,9 @@
   import TranslationPanel from './lib/panels/TranslationPanel.svelte';
   import PromptGeneratorPanel from './lib/panels/PromptGeneratorPanel.svelte';
   import ChatPanel from './lib/panels/ChatPanel.svelte';
+  import ModelManagerPanel from './lib/panels/ModelManagerPanel.svelte';
   import Auth from './lib/Auth.svelte';
+
   import { getModels, getChats, updateChat, deleteChat, ApiError } from './lib/api/index.js';
   import { loadSession, clearSession } from './lib/api/auth.js';
 
@@ -102,6 +104,8 @@
       return { section: 'chat', subItem: 'translate', chatId: null };
     } else if (path === '/prompt') {
       return { section: 'prompt', subItem: 'translate', chatId: null };
+    } else if (path === '/models') {
+      return { section: 'models', subItem: 'translate', chatId: null };
     } else {
       const sub = path.replace(/^\//, '');
       return { section: 'translation', subItem: TRANSLATION_SUBS.has(sub) ? sub : 'translate', chatId: null };
@@ -127,6 +131,8 @@
       path = chatId != null ? `/chat/${chatId}` : '/chat';
     } else if (section === 'prompt') {
       path = '/prompt';
+    } else if (section === 'models') {
+      path = '/models';
     } else {
       path = `/${subItem || 'translate'}`;
     }
@@ -207,6 +213,18 @@
           />
         {:else if activeSection === 'prompt'}
           <PromptGeneratorPanel {selectedModel} on:useInChat={handleUseInChat} />
+        {:else if activeSection === 'models'}
+          <ModelManagerPanel
+            on:modelPulled={loadModels}
+            on:modelDeleted={() => {
+              const prevSelected = selectedModel;
+              loadModels().then(() => {
+                if (prevSelected && !models.includes(prevSelected)) {
+                  selectedModel = models[0] ?? '';
+                }
+              });
+            }}
+          />
         {:else if activeSection === 'chat'}
           <ChatPanel
             {selectedModel}
