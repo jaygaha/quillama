@@ -6,6 +6,9 @@ from fastapi import HTTPException
 from .constants import (
     OLLAMA_CHAT_URL,
     OLLAMA_TAGS_URL,
+    OLLAMA_SHOW_URL,
+    OLLAMA_PULL_URL,
+    OLLAMA_DELETE_URL,
     PROMPT_TEMPLATE,
     PROMPT_GENERATOR_TYPE_SIMPLE,
     PROMPT_GENERATOR_TYPE_ADVANCED,
@@ -46,6 +49,45 @@ async def list_models():
             response = await client.get(OLLAMA_TAGS_URL)
             response.raise_for_status()
             return response.json()["models"]
+    except Exception as e:
+        raise _ollama_error(e)
+
+
+async def show_model(name: str):
+    """Return detailed info for a single Ollama model."""
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(OLLAMA_SHOW_URL, json={"model": name}, timeout=30.0)
+            response.raise_for_status()
+            return response.json()
+    except Exception as e:
+        raise _ollama_error(e)
+
+
+async def pull_model_stream(name: str):
+    """Async generator that yields raw NDJSON lines from the Ollama pull stream."""
+    try:
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream(
+                "POST", OLLAMA_PULL_URL, json={"model": name, "stream": True}
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if line.strip():
+                        yield line
+    except Exception as e:
+        raise _ollama_error(e)
+
+
+async def delete_model(name: str):
+    """Delete a local Ollama model."""
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.request(
+                "DELETE", OLLAMA_DELETE_URL, json={"model": name}, timeout=30.0
+            )
+            response.raise_for_status()
+            return {"deleted": name}
     except Exception as e:
         raise _ollama_error(e)
 

@@ -3,8 +3,11 @@ from types import MappingProxyType
 OLLAMA_URL = "http://localhost:11434"
 DEFAULT_MODEL = "gemma4:e4b"
 
-OLLAMA_CHAT_URL = f"{OLLAMA_URL}/api/chat"
-OLLAMA_TAGS_URL = f"{OLLAMA_URL}/api/tags"
+OLLAMA_CHAT_URL   = f"{OLLAMA_URL}/api/chat"
+OLLAMA_TAGS_URL   = f"{OLLAMA_URL}/api/tags"
+OLLAMA_SHOW_URL   = f"{OLLAMA_URL}/api/show"
+OLLAMA_PULL_URL   = f"{OLLAMA_URL}/api/pull"
+OLLAMA_DELETE_URL = f"{OLLAMA_URL}/api/delete"
 
 PROMPT_TEMPLATE = MappingProxyType({
     "TRANSLATE": (
