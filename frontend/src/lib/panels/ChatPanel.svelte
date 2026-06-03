@@ -1,8 +1,9 @@
 <script>
-  import { afterUpdate, tick, createEventDispatcher } from 'svelte';
+  import { afterUpdate, tick, createEventDispatcher, onMount } from 'svelte';
   import { ApiError } from '../api/index.js';
   import { getChatMessages, streamNewChat, streamGenerate, createContextChat } from '../api/chats.js';
   import MarkdownRenderer from '../MarkdownRenderer.svelte';
+  import { marked } from 'marked';
 
   const dispatch = createEventDispatcher();
 
@@ -21,6 +22,342 @@
   let fileInput;
   let abortController = null;
   let contextInfo  = null; // { filename, length }
+
+  let showExportDropdown = false;
+  let exportContainer;
+
+  let expandedUserMsgs = {};
+  
+  function toggleUserMsg(idx) {
+    expandedUserMsgs[idx] = !expandedUserMsgs[idx];
+    expandedUserMsgs = expandedUserMsgs; // trigger Svelte reactivity
+  }
+
+  function isMultilineUserMsg(content) {
+    if (!content) return false;
+    return content.includes('\n') || content.length > 260;
+  }
+
+  onMount(() => {
+    function handleDocumentClick(e) {
+      if (showExportDropdown && exportContainer && !exportContainer.contains(e.target)) {
+        showExportDropdown = false;
+      }
+    }
+    document.addEventListener('click', handleDocumentClick);
+    return () => {
+      document.removeEventListener('click', handleDocumentClick);
+    };
+  });
+
+  function sanitizeFilename(name) {
+    return name.toLowerCase().replace(/[^a-z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 50);
+  }
+
+  function downloadFile(content, filename, contentType) {
+    const blob = new Blob([content], { type: contentType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function exportToMarkdown() {
+    if (!messages.length) return;
+    const modelName = selectedModel || 'Assistant';
+    let md = `# ${chatTitle || 'Chat Conversation'}\n\n`;
+    md += `- **Date**: ${new Date().toLocaleDateString()}\n`;
+    md += `- **Model**: ${modelName}\n`;
+    if (contextInfo) {
+      md += `- **Uploaded Context**: ${contextInfo.filename}\n`;
+    }
+    md += `\n---\n\n`;
+
+    messages.forEach(msg => {
+      const roleName = msg.role === 'user' ? 'You' : modelName;
+      const roleEmoji = msg.role === 'user' ? '👤' : '🤖';
+      md += `### ${roleEmoji} ${roleName}\n\n${msg.content}\n\n`;
+      if (msg.stats) {
+        md += `*Stats: ${fmtDuration(msg.stats.duration)} | ${msg.stats.inputTokens} in / ${msg.stats.outputTokens} out | ${fmtSpeed(msg.stats.tokensPerSec)}*\n\n`;
+      }
+      md += `---\n\n`;
+    });
+
+    const filename = `${sanitizeFilename(chatTitle || 'chat_export')}.md`;
+    downloadFile(md, filename, 'text/markdown;charset=utf-8;');
+    showExportDropdown = false;
+  }
+
+  function exportToJSON() {
+    if (!messages.length) return;
+    const exportData = {
+      title: chatTitle || 'Chat Conversation',
+      model: selectedModel,
+      exported_at: new Date().toISOString(),
+      context: contextInfo ? { filename: contextInfo.filename } : null,
+      messages: messages.map(msg => ({
+        role: msg.role,
+        content: msg.content,
+        stats: msg.stats || null
+      }))
+    };
+
+    const filename = `${sanitizeFilename(chatTitle || 'chat_export')}.json`;
+    downloadFile(JSON.stringify(exportData, null, 2), filename, 'application/json;charset=utf-8;');
+    showExportDropdown = false;
+  }
+
+  function exportToPDF() {
+    if (!messages.length) return;
+    const modelName = selectedModel || 'Assistant';
+    
+    // Parse all messages markdown to html
+    const renderedMessages = messages.map(msg => {
+      const htmlContent = marked.parse(msg.content);
+      const roleLabel = msg.role === 'user' ? 'You' : modelName;
+      const roleClass = msg.role === 'user' ? 'user' : 'assistant';
+      const statsHtml = msg.stats ? `
+        <div class="msg-stats">
+          Duration: ${fmtDuration(msg.stats.duration)} &middot; 
+          Tokens: ${msg.stats.inputTokens} in / ${msg.stats.outputTokens} out &middot; 
+          Speed: ${fmtSpeed(msg.stats.tokensPerSec)}
+        </div>
+      ` : '';
+      return `
+        <div class="message ${roleClass}">
+          <div class="msg-header">
+            <span class="role-icon">${msg.role === 'user' ? '👤' : '🤖'}</span>
+            <span class="role-name">${roleLabel}</span>
+          </div>
+          <div class="msg-content markdown">${htmlContent}</div>
+          ${statsHtml}
+        </div>
+      `;
+    }).join('\n');
+
+    const contextHtml = contextInfo ? `
+      <div class="context-badge">
+        <strong>Context:</strong> ${contextInfo.filename}
+      </div>
+    ` : '';
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert('Pop-up blocked! Please allow pop-ups for this site to export to PDF.');
+      return;
+    }
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <title>${chatTitle || 'Chat Session'}</title>
+        <style>
+          /* Base Styles matching Quillama's Editorial Warmth */
+          @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,400;0,500;1,400&family=Fira+Code:wght@400;500&display=swap');
+          
+          :root {
+            --bg-canvas: #FAF6F0;
+            --bg-surface: #FFFDFB;
+            --border: #E8E2D9;
+            --text-body: #3C3836;
+            --text-ink: #1D1B1A;
+            --text-muted: #7C7875;
+            --accent: #4D7D6E;
+            --accent-bg: #F0F5F3;
+          }
+
+          body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-canvas);
+            color: var(--text-body);
+            line-height: 1.6;
+            padding: 40px;
+            max-width: 850px;
+            margin: 0 auto;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+
+          /* Header */
+          .header {
+            border-bottom: 2px solid var(--accent);
+            padding-bottom: 20px;
+            margin-bottom: 40px;
+          }
+
+          h1 {
+            font-family: 'Playfair Display', serif;
+            font-size: 28px;
+            font-weight: 500;
+            color: var(--text-ink);
+            margin: 0 0 10px 0;
+          }
+
+          .meta-info {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            font-size: 12px;
+            color: var(--text-muted);
+          }
+
+          .context-badge {
+            background-color: var(--accent-bg);
+            border: 1px solid var(--border);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-top: 10px;
+            display: inline-block;
+          }
+
+          /* Messages */
+          .message {
+            margin-bottom: 30px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 20px;
+            page-break-inside: avoid;
+          }
+
+          .message.user {
+            border-left: 4px solid #2D6B87;
+          }
+
+          .message.assistant {
+            border-left: 4px solid var(--accent);
+          }
+
+          .msg-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 600;
+            font-size: 13px;
+            color: var(--text-ink);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 12px;
+          }
+
+          .role-icon {
+            font-size: 16px;
+          }
+
+          .msg-stats {
+            margin-top: 15px;
+            padding-top: 10px;
+            border-top: 1px solid var(--border);
+            font-size: 11px;
+            color: var(--text-muted);
+            font-style: italic;
+          }
+
+          /* Markdown Content Rendering */
+          .markdown {
+            font-size: 13.5px;
+          }
+          
+          .markdown p {
+            margin: 0 0 0.8em;
+          }
+          
+          .markdown p:last-child {
+            margin-bottom: 0;
+          }
+
+          .markdown code:not(.hljs) {
+            font-family: 'Fira Code', monospace;
+            font-size: 12px;
+            background: #EDE8E1;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 2px 5px;
+            color: #B85C38;
+          }
+
+          .markdown pre {
+            margin: 15px 0;
+            padding: 14px 16px;
+            background: #F8F4EF;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            overflow-x: auto;
+          }
+
+          .markdown code.hljs {
+            font-family: 'Fira Code', monospace;
+            font-size: 12.5px;
+            line-height: 1.5;
+            background: none !important;
+            border: none !important;
+            padding: 0 !important;
+            color: #2D2926;
+          }
+
+          /* Warm Syntax Highlighting */
+          .hljs-keyword, .hljs-selector-tag, .hljs-tag { color: #4D7D6E; font-weight: 500; }
+          .hljs-string, .hljs-attr, .hljs-attribute { color: #8B5A2B; }
+          .hljs-comment, .hljs-quote { color: #ABA7A2; font-style: italic; }
+          .hljs-number, .hljs-literal { color: #B85C38; }
+          .hljs-title, .hljs-title.class_ { color: #3A6090; font-weight: 500; }
+          .hljs-built_in, .hljs-class { color: #7B5EA7; }
+          .hljs-type { color: #2D6B87; }
+          .hljs-variable, .hljs-name { color: #2D2926; }
+          .hljs-params { color: #6B5744; }
+          .hljs-operator, .hljs-punctuation { color: #7A7570; }
+
+          /* Print Overrides */
+          @media print {
+            body {
+              background-color: #ffffff;
+              padding: 0;
+            }
+            .message {
+              border-color: #d1d5db;
+              box-shadow: none;
+              background-color: #ffffff;
+            }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>${chatTitle || 'Chat Session'}</h1>
+          <div class="meta-info">
+            <span><strong>Model:</strong> ${modelName}</span>
+            <span><strong>Date:</strong> ${new Date().toLocaleDateString()}</span>
+            <span><strong>Messages:</strong> ${messages.length}</span>
+          </div>
+          ${contextHtml}
+        </div>
+
+        <div class="conversation">
+          ${renderedMessages}
+        </div>
+
+        <script>
+          window.onload = function() {
+            setTimeout(function() {
+              window.print();
+            }, 500);
+          };
+        <\/script>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+    showExportDropdown = false;
+  }
+
 
   function stopStreaming() {
     abortController?.abort();
@@ -240,6 +577,48 @@
     {#if messages.length > 0 && activeChatId == null}
       <button class="hdr-btn" on:click={clearNewChat} disabled={isStreaming}>Clear</button>
     {/if}
+    {#if messages.length > 0}
+      <div class="export-container" bind:this={exportContainer}>
+        <button 
+          class="hdr-btn export-trigger" 
+          on:click={() => showExportDropdown = !showExportDropdown}
+          aria-expanded={showExportDropdown}
+          aria-haspopup="true"
+          title="Export Conversation"
+        >
+          <svg width="12" height="12" viewBox="0 0 15 15" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M7.5 1v9M4.5 4l3-3 3 3M1 9.5v3.5a1 1 0 001 1h11a1 1 0 001-1V9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Export</span>
+        </button>
+
+        {#if showExportDropdown}
+          <div class="export-dropdown">
+            <button class="dropdown-item" on:click={exportToMarkdown}>
+              <span class="item-icon">📝</span>
+              <div class="item-text">
+                <span class="item-title">Markdown (.md)</span>
+                <span class="item-desc">Perfect for notes and sharing</span>
+              </div>
+            </button>
+            <button class="dropdown-item" on:click={exportToJSON}>
+              <span class="item-icon">⚡</span>
+              <div class="item-text">
+                <span class="item-title">JSON (.json)</span>
+                <span class="item-desc">Raw logs and stats</span>
+              </div>
+            </button>
+            <button class="dropdown-item" on:click={exportToPDF}>
+              <span class="item-icon">📄</span>
+              <div class="item-text">
+                <span class="item-title">PDF Document (.pdf)</span>
+                <span class="item-desc">Print-ready editorial layout</span>
+              </div>
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
     {#if isLoading}
       <span class="loading-label" aria-live="polite">Loading…</span>
     {/if}
@@ -341,7 +720,19 @@
               {/if}
             {/if}
           {:else}
-            <div class="msg-body user-body">{msg.content}</div>
+            <div 
+              class="msg-body user-body" 
+              class:collapsed={isMultilineUserMsg(msg.content) && !expandedUserMsgs[i]}
+            >{msg.content}</div>
+            {#if isMultilineUserMsg(msg.content)}
+              <button 
+                class="toggle-expand-btn" 
+                on:click={() => toggleUserMsg(i)}
+                aria-expanded={expandedUserMsgs[i] ? "true" : "false"}
+              >
+                {expandedUserMsgs[i] ? 'Read less' : 'Read more'}
+              </button>
+            {/if}
           {/if}
 
           {#if msg.stats}
@@ -458,6 +849,103 @@
   }
 
   .hdr-btn:disabled { opacity: 0.4; cursor: default; }
+
+  /* ── Export dropdown styles ────────────────────── */
+  .export-container {
+    position: relative;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .export-trigger {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .export-trigger svg {
+    color: var(--text-muted);
+    transition: color 0.13s;
+  }
+
+  .export-trigger:hover svg {
+    color: var(--text-body);
+  }
+
+  .export-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 240px;
+    background: rgba(255, 253, 251, 0.85); /* warm glassmorphism */
+    backdrop-filter: blur(12px) saturate(190%);
+    -webkit-backdrop-filter: blur(12px) saturate(190%);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.02);
+    z-index: 100;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    animation: dropdown-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+    transform-origin: top right;
+  }
+
+  @keyframes dropdown-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+
+  .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    background: none;
+    border: none;
+    border-radius: var(--r-sm);
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    font-family: var(--font-sans);
+    transition: background 0.12s;
+  }
+
+  .dropdown-item:hover {
+    background: var(--bg-subtle);
+  }
+
+  .item-icon {
+    font-size: 15px;
+    flex-shrink: 0;
+  }
+
+  .item-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .item-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-body);
+  }
+
+  .item-desc {
+    font-size: 10px;
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   .loading-label {
     font-size: 11.5px;
@@ -620,6 +1108,33 @@
     color: #fff;
     border-bottom-right-radius: 3px;
     white-space: pre-wrap;
+  }
+
+  .user-body.collapsed {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .toggle-expand-btn {
+    background: none;
+    border: none;
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: color 0.12s;
+    margin-top: 2px;
+    align-self: flex-end;
+    font-family: var(--font-sans);
+  }
+
+  .toggle-expand-btn:hover {
+    color: var(--text-body);
+    text-decoration: underline;
   }
 
   .message.assistant .msg-body {
